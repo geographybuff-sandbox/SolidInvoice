@@ -1,0 +1,80 @@
+name: Sandbox test run
+on: { push: { branches: [ci-run] } }
+permissions: { contents: read }
+env: { SOLIDINVOICE_ENV: test, SOLIDINVOICE_DEBUG: 0, SOLIDINVOICE_APP_SECRET: '$ecretf0rt3st', PANTHER_NO_HEADLESS: 0, PANTHER_APP_ENV: test, PANTHER_NO_SANDBOX: 1, PANTHER_CHROME_ARGUMENTS: --disable-dev-shm-usage, COVERAGE: 0 }
+jobs:
+  sqlite:
+    name: SQLite PHP ${{ matrix.php }} ${{ matrix.which }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, php: '8.4' }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, php: '8.5' }
+          - { which: base, ref: ba09db253179bd829d5589d9b0fefa044958dffa, php: '8.4' }
+          - { which: base, ref: ba09db253179bd829d5589d9b0fefa044958dffa, php: '8.5' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: "${{ matrix.php || '8.5' }}"
+          ini-values: date.timezone=Africa/Johannesburg, memory_limit=-1, zend.assertions=1, opcache.jit=disable, opcache.jit_buffer_size=0
+          extensions: intl, gd, soap, zip, pdo_mysql, pdo_pgsql, pdo_sqlite, :xdebug
+        env: { fail-fast: true }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda
+      - run: bun install
+      - run: bun run build
+      - run: mkdir -p build/logs var/log && chmod 777 var/log
+      - run: bin/paratest
+      - name: Installation tests
+        if: "!cancelled()"
+        run: bin/bdi detect drivers && bin/phpunit --group=installation
+  db:
+    name: "${{ matrix.name }} ${{ matrix.which }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MySQL 5.7", scheme: mysql, image: "mysql:5.7", sv: "5.7.0", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MySQL 8.0", scheme: mysql, image: "mysql:8.0", sv: "8.0.0", port: 3306, user: root }
+          - { which: base, ref: ba09db253179bd829d5589d9b0fefa044958dffa, name: "MySQL 8.0", scheme: mysql, image: "mysql:8.0", sv: "8.0.0", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MySQL 8.3", scheme: mysql, image: "mysql:8.3", sv: "8.3.0", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MySQL 8.4", scheme: mysql, image: "mysql:8.4", sv: "8.4.0", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MySQL 9", scheme: mysql, image: "mysql:9", sv: "9.0.0", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 10.4", scheme: mysql, image: "mariadb:10.4", sv: "10.4.0-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 10.5", scheme: mysql, image: "mariadb:10.5", sv: "10.5.2-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 10.6", scheme: mysql, image: "mariadb:10.6", sv: "10.6.0-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 10.11", scheme: mysql, image: "mariadb:10.11", sv: "10.11.0-MariaDB", port: 3306, user: root }
+          - { which: base, ref: ba09db253179bd829d5589d9b0fefa044958dffa, name: "MariaDB 10.11", scheme: mysql, image: "mariadb:10.11", sv: "10.11.0-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 11.0", scheme: mysql, image: "mariadb:11.0", sv: "11.0.0-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 11.4", scheme: mysql, image: "mariadb:11.4", sv: "11.4.0-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "MariaDB 11", scheme: mysql, image: "mariadb:11", sv: "11.4.0-MariaDB", port: 3306, user: root }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "PostgreSQL 16", scheme: postgres, image: "postgres:16", sv: "16.0", port: 5432, user: postgres }
+          - { which: base, ref: ba09db253179bd829d5589d9b0fefa044958dffa, name: "PostgreSQL 16", scheme: postgres, image: "postgres:16", sv: "16.0", port: 5432, user: postgres }
+          - { which: branch, ref: f97fc97a45aeee7d4d8bed8d3ae725375b015d13, name: "PostgreSQL 17", scheme: postgres, image: "postgres:17", sv: "17.0", port: 5432, user: postgres }
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env: { MYSQL_ROOT_PASSWORD: solidinvoice, MYSQL_DATABASE: solidinvoice, POSTGRES_PASSWORD: solidinvoice }
+        ports: [ "${{ matrix.port }}:${{ matrix.port }}" ]
+    env:
+      SOLIDINVOICE_DATABASE_URL: "${{ matrix.scheme }}://${{ matrix.user }}:solidinvoice@127.0.0.1:${{ matrix.port }}/solidinvoice_%app_mode%_%env(default:app_mode:TEST_TOKEN)%?serverVersion=${{ matrix.sv }}"
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: "${{ matrix.php || '8.5' }}"
+          ini-values: date.timezone=Africa/Johannesburg, memory_limit=-1, zend.assertions=1, opcache.jit=disable, opcache.jit_buffer_size=0
+          extensions: intl, gd, soap, zip, pdo_mysql, pdo_pgsql, pdo_sqlite, :xdebug
+        env: { fail-fast: true }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda
+      - run: bun install
+      - run: bun run build
+      - run: mkdir -p build/logs var/log && chmod 777 var/log
+      - run: bin/paratest --exclude-group=installation
