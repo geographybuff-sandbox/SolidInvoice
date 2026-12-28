@@ -1,0 +1,132 @@
+name: Sandbox 3119
+on: { push: { branches: [ci-run-3119] } }
+permissions: { contents: read }
+jobs:
+  tests:
+    name: Tests ${{ matrix.which }} PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    env: { SOLIDINVOICE_ENV: test, SOLIDINVOICE_DEBUG: 0, SOLIDINVOICE_APP_SECRET: '$ecretf0rt3st', PANTHER_NO_HEADLESS: 0, PANTHER_APP_ENV: test, PANTHER_NO_SANDBOX: 1, PANTHER_CHROME_ARGUMENTS: --disable-dev-shm-usage, COVERAGE: 0 }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { which: base, ref: c0758d6fa2af1fb4f2fdceb3313b5e861c470cfd, php: '8.5' }
+          - { which: branch, ref: 589d264189e33b1e4c7687804ea0abdc13ad228d, php: '8.5' }
+          - { which: branch, ref: 589d264189e33b1e4c7687804ea0abdc13ad228d, php: '8.4' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        with: { path: ci-tools, sparse-checkout: .sandbox }
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: "${{ matrix.php }}"
+          ini-values: date.timezone=Africa/Johannesburg, memory_limit=-1, zend.assertions=1, opcache.jit=disable, opcache.jit_buffer_size=0
+          extensions: intl, gd, soap, zip, pdo_mysql, pdo_pgsql, pdo_sqlite, :xdebug
+        env: { fail-fast: true }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda
+      - run: bun install
+      - run: bun run build
+      - run: mkdir -p build/logs var/log && chmod 777 var/log
+      - name: Full suite
+        run: bin/paratest --log-junit build/logs/full.xml
+      - name: Installation tests
+        if: "!cancelled()"
+        run: bin/bdi detect drivers && bin/phpunit --group=installation --log-junit build/logs/install.xml
+      - name: The new test
+        if: "!cancelled()"
+        run: |
+          cp ci-tools/.sandbox/PageHeaderTest.php src/CoreBundle/Tests/Functional/PageHeaderTest.php
+          bin/phpunit --testdox --log-junit build/logs/new.xml src/CoreBundle/Tests/Functional/PageHeaderTest.php
+      - name: The new test without its checks of the title
+        if: "!cancelled()"
+        run: |
+          sed -i "/assertPageTitleSame/d; /'.page-header .page-title'/d" src/CoreBundle/Tests/Functional/PageHeaderTest.php
+          bin/phpunit --log-junit build/logs/button-only.xml src/CoreBundle/Tests/Functional/PageHeaderTest.php
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "tests-${{ matrix.which }}-${{ matrix.php }}", path: build/logs }
+  static:
+    runs-on: ubuntu-latest
+    env: { SOLIDINVOICE_ENV: test, SOLIDINVOICE_DEBUG: 1 }
+    strategy: { matrix: { include: [ { ref: 589d264189e33b1e4c7687804ea0abdc13ad228d, php: '8.5' } ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        with: { path: ci-tools, sparse-checkout: .sandbox }
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: "${{ matrix.php }}"
+          ini-values: date.timezone=Africa/Johannesburg, memory_limit=-1, zend.assertions=1, opcache.jit=disable, opcache.jit_buffer_size=0
+          extensions: intl, gd, soap, zip, pdo_mysql, pdo_pgsql, pdo_sqlite, :xdebug
+        env: { fail-fast: true }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda
+      - run: bun install
+      - run: bun run build
+      - run: mkdir -p build/logs var/log && chmod 777 var/log
+      - run: bin/ecs check --ansi
+      - if: "!cancelled()"
+        run: bin/console cache:warmup -n -e test && bin/phpstan analyse -c phpstan.test.neon --no-progress
+      - if: "!cancelled()"
+        run: bin/console lint:twig src/ClientBundle src/InvoiceBundle src/QuoteBundle src/ProductBundle src/TaxBundle src/UserBundle src/SettingsBundle
+  browser:
+    name: Browser ${{ matrix.which }}
+    runs-on: ubuntu-latest
+    env: { SOLIDINVOICE_ENV: prod, SOLIDINVOICE_DEBUG: 0, PHP_CLI_SERVER_WORKERS: 4 }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { which: base, ref: c0758d6fa2af1fb4f2fdceb3313b5e861c470cfd, php: '8.5' }
+          - { which: branch, ref: 589d264189e33b1e4c7687804ea0abdc13ad228d, php: '8.5' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        with: { path: ci-tools, sparse-checkout: .sandbox }
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: "${{ matrix.php }}"
+          ini-values: date.timezone=Africa/Johannesburg, memory_limit=-1, zend.assertions=1, opcache.jit=disable, opcache.jit_buffer_size=0
+          extensions: intl, gd, soap, zip, pdo_mysql, pdo_pgsql, pdo_sqlite, :xdebug
+        env: { fail-fast: true }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda
+      - run: bun install
+      - run: bun run build
+      - run: mkdir -p build/logs var/log && chmod 777 var/log
+      - run: bin/console solidinvoice:install -n --database-driver=pdo_sqlite --locale=en_US --admin-email=test@example.com --admin-password='Passw0rd!Test' --application-url=http://127.0.0.1:8000 --disable-telemetry
+      - run: |
+          (php -S 127.0.0.1:8000 -t public > server.log 2>&1 &)
+          sleep 3
+          cd ci-tools/.sandbox && echo '{"type":"module"}' > package.json && npm i --no-audit --no-fund puppeteer-core@24 && OUT=$GITHUB_WORKSPACE/shots node shot.mjs
+      - if: always()
+        run: tail -50 server.log; tail -30 var/log/*.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "browser-${{ matrix.which }}", path: shots }
+  rector:
+    name: Rector whole project ${{ matrix.which }}
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { include: [ { which: base, ref: c0758d6fa2af1fb4f2fdceb3313b5e861c470cfd, php: '8.5' }, { which: branch, ref: 589d264189e33b1e4c7687804ea0abdc13ad228d, php: '8.5' } ] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - uses: actions/checkout@v4
+        with: { path: ci-tools, sparse-checkout: .sandbox }
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: "${{ matrix.php }}"
+          ini-values: date.timezone=Africa/Johannesburg, memory_limit=-1, zend.assertions=1, opcache.jit=disable, opcache.jit_buffer_size=0
+          extensions: intl, gd, soap, zip, pdo_mysql, pdo_pgsql, pdo_sqlite, :xdebug
+        env: { fail-fast: true }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda
+      - run: bun install
+      - run: bun run build
+      - run: mkdir -p build/logs var/log && chmod 777 var/log
+      - run: bin/rector --dry-run --debug > rector.log 2>&1; rc=$?; tail -60 rector.log; exit $rc
+        shell: bash {0}
