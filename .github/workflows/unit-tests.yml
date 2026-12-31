@@ -1,15 +1,6 @@
 name: Unit Tests
 
-on:
-    pull_request:
-        paths-ignore:
-            - 'docs/**'
-    push:
-        branches:
-            - 3.1.x
-            - 3.2.x
-        paths-ignore:
-            - 'docs/**'
+on: push
 
 permissions:
     contents: read

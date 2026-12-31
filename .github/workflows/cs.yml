@@ -1,9 +1,6 @@
 name: CS
 
-on:
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
+on: push
 
 permissions:
   contents: read
