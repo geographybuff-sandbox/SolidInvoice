@@ -17,6 +17,8 @@ use Brick\Math\BigDecimal;
 use Brick\Math\BigInteger;
 use Brick\Math\BigNumber;
 use Brick\Math\Exception\MathException;
+use Doctrine\DBAL\LockMode;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use SolidInvoice\ClientBundle\Entity\Client;
 use SolidInvoice\ClientBundle\Entity\Credit;
@@ -55,15 +57,20 @@ class CreditRepository extends EntityRepository
      */
     public function deductCredit(Client $client, BigNumber | float | int | string $amount): Credit
     {
-        $credit = $client->getCredit();
+        return $this->getEntityManager()->wrapInTransaction(function (EntityManagerInterface $em) use ($client, $amount): Credit {
+            $credit = $client->getCredit();
 
-        $value = $credit->getValue();
-        assert($value instanceof BigInteger || $value instanceof BigDecimal);
+            // Re-read, so credit that another request added since is not overwritten.
+            $em->refresh($credit, LockMode::PESSIMISTIC_WRITE);
 
-        $credit->setValue($value->minus($amount));
+            $value = $credit->getValue();
+            assert($value instanceof BigInteger || $value instanceof BigDecimal);
 
-        $this->save($credit);
+            $credit->setValue($value->minus($amount));
 
-        return $credit;
+            $this->save($credit);
+
+            return $credit;
+        });
     }
 }
