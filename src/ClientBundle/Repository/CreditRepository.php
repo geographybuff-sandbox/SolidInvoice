@@ -40,16 +40,7 @@ class CreditRepository extends EntityRepository
      */
     public function addCredit(Client $client, BigNumber | float | int | string $amount): Credit
     {
-        $credit = $client->getCredit();
-
-        $value = $credit->getValue();
-        assert($value instanceof BigInteger || $value instanceof BigDecimal);
-
-        $credit->setValue($value->plus($amount));
-
-        $this->save($credit);
-
-        return $credit;
+        return $this->changeCredit($client, static fn (BigInteger | BigDecimal $value): BigNumber => $value->plus($amount));
     }
 
     /**
@@ -57,16 +48,26 @@ class CreditRepository extends EntityRepository
      */
     public function deductCredit(Client $client, BigNumber | float | int | string $amount): Credit
     {
-        return $this->getEntityManager()->wrapInTransaction(function (EntityManagerInterface $em) use ($client, $amount): Credit {
+        return $this->changeCredit($client, static fn (BigInteger | BigDecimal $value): BigNumber => $value->minus($amount));
+    }
+
+    /**
+     * @param callable(BigInteger|BigDecimal): BigNumber $change
+     *
+     * @throws MathException
+     */
+    private function changeCredit(Client $client, callable $change): Credit
+    {
+        return $this->getEntityManager()->wrapInTransaction(function (EntityManagerInterface $em) use ($client, $change): Credit {
             $credit = $client->getCredit();
 
-            // Re-read, so credit that another request added since is not overwritten.
+            // Re-read, so a change that another request saved since is not overwritten.
             $em->refresh($credit, LockMode::PESSIMISTIC_WRITE);
 
             $value = $credit->getValue();
             assert($value instanceof BigInteger || $value instanceof BigDecimal);
 
-            $credit->setValue($value->minus($amount));
+            $credit->setValue($change($value));
 
             $this->save($credit);
 
