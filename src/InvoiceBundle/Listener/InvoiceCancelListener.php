@@ -14,19 +14,17 @@ declare(strict_types=1);
 namespace SolidInvoice\InvoiceBundle\Listener;
 
 use Brick\Math\Exception\MathException;
-use Doctrine\DBAL\LockMode;
-use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
-use SolidInvoice\ClientBundle\Entity\Client;
 use SolidInvoice\ClientBundle\Entity\Credit;
 use SolidInvoice\ClientBundle\Repository\CreditRepository;
 use SolidInvoice\InvoiceBundle\Entity\Invoice;
+use SolidInvoice\InvoiceBundle\Event\InvoiceEvent;
+use SolidInvoice\InvoiceBundle\Event\InvoiceEvents;
 use SolidInvoice\PaymentBundle\Entity\Payment;
 use SolidInvoice\PaymentBundle\Enum\PaymentStatus;
 use SolidInvoice\PaymentBundle\Repository\PaymentRepository;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
-use Symfony\Component\Workflow\Event\Event;
-use Throwable;
+use function assert;
 
 class InvoiceCancelListener
 {
@@ -36,92 +34,34 @@ class InvoiceCancelListener
     }
 
     /**
-     * @template TSubject of object
-     *
-     * @param Event<TSubject> $event
-     *
      * @throws MathException
      */
-    #[AsEventListener(event: 'workflow.invoice.entered.cancelled')]
-    public function onInvoiceCancelled(Event $event): void
+    #[AsEventListener(event: InvoiceEvents::INVOICE_POST_CANCEL)]
+    public function onInvoiceCancelled(InvoiceEvent $event): void
     {
-        /** @var Invoice $invoice */
-        $invoice = $event->getSubject();
+        $invoice = $event->getInvoice();
 
-        /** @var EntityManagerInterface $em */
-        $em = $this->registry->getManager();
+        assert($invoice instanceof Invoice);
 
-        // One transaction, so a payment is never marked as credit without the credit being added.
-        $connection = $em->getConnection();
-        $connection->beginTransaction();
-
-        // A client that paid may be archived since, and still gets the credit.
-        $filters = $em->getFilters();
-        $archivable = $filters->isEnabled('archivable');
-
-        if ($archivable) {
-            $filters->suspend('archivable');
-        }
-
-        try {
-            $this->creditPayments($invoice, $em);
-            $connection->commit();
-        } catch (Throwable $exception) {
-            $connection->rollBack();
-
-            // Otherwise a later flush would still save the cancelled status.
-            if ($em->isOpen() && $em->contains($invoice)) {
-                $em->refresh($invoice);
-            }
-
-            throw $exception;
-        } finally {
-            if ($archivable) {
-                $filters->restore('archivable');
-            }
-        }
-    }
-
-    /**
-     * @throws MathException
-     */
-    private function creditPayments(Invoice $invoice, EntityManagerInterface $em): void
-    {
         /** @var PaymentRepository $paymentRepository */
         $paymentRepository = $this->registry->getRepository(Payment::class);
 
-        /** @var CreditRepository $creditRepository */
-        $creditRepository = $this->registry->getRepository(Credit::class);
+        $em = $this->registry->getManager();
 
-        // The same order as in ManualPaymentManager: the invoice, the payment, the credit. The invoice is
-        // not re-read, because its new status is not saved yet.
-        $em->lock($invoice, LockMode::PESSIMISTIC_WRITE);
-
-        foreach ($invoice->getPayments() as $payment) {
-            // Re-read, so a payment that was voided or credited meanwhile is not credited again.
-            $em->refresh($payment, LockMode::PESSIMISTIC_WRITE);
-
-            // The client that paid: the invoice may have moved to another one since.
-            $client = $payment->getClient();
-
-            if ($payment->getStatus() !== PaymentStatus::Captured || ! $client instanceof Client) {
-                continue;
-            }
-
-            // Payments in another currency than the client's credit stay captured, so they remain on record.
-            if (! $invoice->getCurrency()->equals($client->getCurrency())) {
-                continue;
-            }
-
-            $em->refresh($client->getCredit(), LockMode::PESSIMISTIC_WRITE);
-
-            $paymentRepository->updatePaymentStatus([$payment], PaymentStatus::Credit);
-            $creditRepository->addCredit($client, $payment->getTotalAmount());
-        }
-
-        // After the payments: saving the invoice while they still count as paid would reduce the balance again.
         $invoice->setBalance($invoice->getTotal());
         $em->persist($invoice);
+
+        $totalPaid = $paymentRepository->getTotalPaidForInvoice($invoice);
+
+        // Payments in another currency than the client's credit stay captured, so they remain on record.
+        if ($totalPaid->isPositive() && $invoice->canUseClientCredit()) {
+            $paymentRepository->updatePaymentStatus($invoice->getPayments(), PaymentStatus::Credit);
+
+            /** @var CreditRepository $creditRepository */
+            $creditRepository = $this->registry->getRepository(Credit::class);
+
+            $creditRepository->addCredit($invoice->getClient(), $totalPaid);
+        }
 
         $em->flush();
     }
