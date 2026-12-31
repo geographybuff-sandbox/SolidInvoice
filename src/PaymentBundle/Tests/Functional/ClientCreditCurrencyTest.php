@@ -306,7 +306,9 @@ final class ClientCreditCurrencyTest extends WebTestCase
         self::assertEquals([100000], $this->stored(Credit::class, 'value_amount'));
     }
 
-    public function testUsingCreditKeepsWhatWasAddedMeanwhile(): void
+    #[TestWith(['deductCredit', 100000])]
+    #[TestWith(['addCredit', 150000])]
+    public function testChangingCreditKeepsWhatWasAddedMeanwhile(string $method, int $credit): void
     {
         $client = $this->client($this->createInvoice('USD'));
 
@@ -314,9 +316,9 @@ final class ClientCreditCurrencyTest extends WebTestCase
         $em = $this->entityManager();
         $em->getConnection()->executeStatement('UPDATE ' . $em->getClassMetadata(Credit::class)->getTableName() . ' SET value_amount = 125000');
 
-        $em->getRepository(Credit::class)->deductCredit($client, 25000);
+        $em->getRepository(Credit::class)->{$method}($client, 25000);
 
-        self::assertEquals([100000], $this->stored(Credit::class, 'value_amount'));
+        self::assertEquals([$credit], $this->stored(Credit::class, 'value_amount'));
     }
 
     /**
